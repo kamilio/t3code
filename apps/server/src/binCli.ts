@@ -224,7 +224,7 @@ function makeSubcommandEntries(
     },
     {
       name: "delegate",
-      description: "Delegate work from the current agent thread and manage its tasks.",
+      description: "Manage child tasks in the current T3 thread. Results are JSON.",
       load: () => import("./cli/thread.ts").then((m) => m.delegateCommand),
     },
     {
