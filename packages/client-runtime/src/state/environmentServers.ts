@@ -49,6 +49,7 @@ const cachedConfigSnapshotEvent = (config: ServerConfig): ServerConfigStreamEven
 });
 
 export interface ServerConfigSubscriptionOptions {
+  readonly onDesktopUpdateCheck?: () => void;
   readonly omitKeybindings?: boolean;
   readonly keybindingsOverridesOnly?: boolean;
   readonly sparseSettings?: boolean;
@@ -379,7 +380,7 @@ export function resolveServerWelcomeState(
 }
 
 const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerLifecycleState.make")(
-  function* () {
+  function* (onDesktopUpdateCheck?: () => void) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const initialSession = Option.getOrNull(yield* SubscriptionRef.get(supervisor.session));
     const state = yield* SubscriptionRef.make<EnvironmentServerLifecycleState>({
@@ -433,13 +434,17 @@ const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerLifecycleS
       }),
     ).pipe(
       Stream.runForEach(([session, event]) =>
-        updateWithCurrentSession((current, currentSession) =>
-          applyServerLifecycleEvent(
+        updateWithCurrentSession((current, currentSession) => {
+          if (event.type === "desktopUpdateCheck") {
+            if (session === currentSession) onDesktopUpdateCheck?.();
+            return current;
+          }
+          return applyServerLifecycleEvent(
             current.currentSession === currentSession ? current : { ...current, currentSession },
             session,
             event,
-          ),
-        ),
+          );
+        }),
       ),
       Effect.forkScoped,
     );
@@ -695,8 +700,31 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     ),
     Effect.forkScoped,
   );
+  const lifecycles = yield* RcMap.make({
+    lookup: Effect.fn("EnvironmentServers.syncLifecycle")(function* (environmentId: EnvironmentId) {
+      const lifecycle = yield* SubscriptionRef.make(EMPTY_SERVER_LIFECYCLE_STATE);
+      yield* followStreamInEnvironment(
+        environmentId,
+        Stream.unwrap(
+          makeEnvironmentServerWelcomeState(subscription.onDesktopUpdateCheck).pipe(
+            Effect.map(SubscriptionRef.changes),
+          ),
+        ),
+        { onRemoved: Stream.make(EMPTY_SERVER_LIFECYCLE_STATE) },
+      ).pipe(
+        Stream.changesWith((a, b) => a === b),
+        Stream.runForEach((next) => SubscriptionRef.set(lifecycle, next)),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      return lifecycle;
+    }),
+    idleTimeToLive: IDLE_TIME_TO_LIVE,
+  });
+
   const configs = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentServers.syncConfig")(function* (environmentId: EnvironmentId) {
+      // Keep update requests live for remote environments even without a welcome screen.
+      if (subscription.onDesktopUpdateCheck) yield* RcMap.get(lifecycles, environmentId);
       const lists = yield* acquireFetched(environmentId);
       const projection = yield* SubscriptionRef.make(Option.none<ServerConfigProjection>());
       yield* followStreamInEnvironment(
@@ -727,24 +755,6 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
         Effect.forkScoped,
       );
       return { projection, config };
-    }),
-    idleTimeToLive: IDLE_TIME_TO_LIVE,
-  });
-  const lifecycles = yield* RcMap.make({
-    lookup: Effect.fn("EnvironmentServers.syncLifecycle")(function* (environmentId: EnvironmentId) {
-      const lifecycle = yield* SubscriptionRef.make(EMPTY_SERVER_LIFECYCLE_STATE);
-      yield* followStreamInEnvironment(
-        environmentId,
-        Stream.unwrap(
-          makeEnvironmentServerWelcomeState().pipe(Effect.map(SubscriptionRef.changes)),
-        ),
-        { onRemoved: Stream.make(EMPTY_SERVER_LIFECYCLE_STATE) },
-      ).pipe(
-        Stream.changesWith((a, b) => a === b),
-        Stream.runForEach((next) => SubscriptionRef.set(lifecycle, next)),
-        Effect.forkScoped({ startImmediately: true }),
-      );
-      return lifecycle;
     }),
     idleTimeToLive: IDLE_TIME_TO_LIVE,
   });

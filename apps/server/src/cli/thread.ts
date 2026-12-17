@@ -1614,6 +1614,12 @@ export const prCommand = Command.make("pr").pipe(
 );
 
 const delegateStart = Command.make("start", {
+  cwd: Flag.String("cwd").pipe(
+    Flag.withDescription(
+      "Start in this existing directory, registering it as a project if needed.",
+    ),
+    Flag.optional,
+  ),
   ...projectLocationFlags,
   message: messageArgument,
   provider: providerFlag,
@@ -1624,9 +1630,11 @@ const delegateStart = Command.make("start", {
   option: modelOptionFlag,
   worktree: Flag.Boolean("worktree").pipe(
     Flag.withDescription("Give the child a separate Git worktree."),
+    Flag.withDefault(false),
   ),
   wait: Flag.Boolean("wait").pipe(
     Flag.withDescription("Wait up to 45 seconds. A timeout leaves the task running."),
+    Flag.withDefault(false),
   ),
 }).pipe(
   Command.withDescription("Start a child task and print its JSON result."),
@@ -1634,8 +1642,27 @@ const delegateStart = Command.make("start", {
     Effect.gen(function* () {
       const selection = yield* launchModelSelection(flags);
       const task = yield* readMessageArgument(flags.message);
+      const cwd = Option.isSome(flags.cwd)
+        ? yield* (yield* FileSystem.FileSystem)
+            .realPath(
+              (yield* Path.Path).resolve(
+                yield* HostProcess.WorkingDirectory,
+                yield* expandHomePath(flags.cwd.value),
+              ),
+            )
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ThreadUsageError({
+                    detail: "Cannot resolve the requested directory.",
+                    cause,
+                  }),
+              ),
+            )
+        : undefined;
       return yield* delegate(flags, {
         action: "start",
+        ...(cwd === undefined ? {} : { cwd }),
         input: {
           task,
           mode: flags.wait ? "wait" : "async",

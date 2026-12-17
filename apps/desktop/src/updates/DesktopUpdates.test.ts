@@ -35,6 +35,27 @@ const nextPublishedState = (emit: () => void) =>
   });
 
 describe("DesktopUpdates", () => {
+  it.effect("offers a newer unsigned Kamil Code build without attempting a native install", () => {
+    const harness = makeHarness({
+      platform: "darwin",
+      appVersion: "0.1.17-kamilio.4",
+      env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        assert.isTrue((yield* updates.check("menu")).checked);
+        const offer = yield* nextPublishedState(() =>
+          harness.emit("update-available", { version: "0.1.17-kamilio.5" }),
+        );
+        assert.equal(offer.status, "manual");
+        assert.equal(offer.availableVersion, "0.1.17-kamilio.5");
+        assert.isFalse((yield* updates.install).accepted);
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("updates Linux .deb installs and leaves other non-AppImage installs off", () =>
     Effect.gen(function* () {
       const linuxState = (packageType: string | undefined) =>

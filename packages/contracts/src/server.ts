@@ -1499,6 +1499,12 @@ export type ServerLifecycleStreamLegacyThreadMigrationEvent =
   typeof ServerLifecycleStreamLegacyThreadMigrationEvent.Type;
 
 export const ServerLifecycleStreamEvent = Schema.Union([
+  Schema.Struct({
+    version: Schema.Literal(1),
+    sequence: NonNegativeInt,
+    type: Schema.Literal("desktopUpdateCheck"),
+    payload: Schema.Struct({}),
+  }),
   ServerLifecycleStreamWelcomeEvent,
   ServerLifecycleStreamReadyEvent,
   ServerLifecycleStreamLegacyThreadMigrationEvent,

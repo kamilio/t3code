@@ -25,6 +25,9 @@ export function shouldSubscribeEnvironmentThemes(target: ConnectionTarget): bool
 }
 
 export const WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS = {
+  onDesktopUpdateCheck: () => {
+    void window.desktopBridge?.checkForUpdate().catch(() => undefined);
+  },
   keybindingsOverridesOnly: true,
   sparseSettings: true,
   environmentThemes: shouldSubscribeEnvironmentThemes,

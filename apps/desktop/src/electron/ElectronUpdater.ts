@@ -11,6 +11,27 @@ import * as Scope from "effect/Scope";
 import * as Electron from "electron";
 import { AppImageUpdater, autoUpdater, DebUpdater, MacUpdater } from "electron-updater";
 
+import {
+  GithubReleases,
+  cliReleaseIndexPageUrl,
+  newestPublishedBuild,
+} from "@t3tools/shared/cliRelease";
+import { compareSemverVersions } from "@t3tools/shared/semver";
+
+const decodeReleases = Schema.decodeUnknownSync(GithubReleases);
+const checkMacReleases = async (signal: AbortSignal) => {
+  for (let page = 1; page <= 10; page++) {
+    const response = await Electron.net.fetch(cliReleaseIndexPageUrl(page), { signal });
+    if (!response.ok) throw new Error("GitHub release check failed with HTTP " + response.status);
+    const releases = decodeReleases(await response.json());
+    const version = newestPublishedBuild(releases, (v) => "Kamil-Code-" + v + "-arm64.dmg");
+    if (version && compareSemverVersions(version, Electron.app.getVersion()) > 0) {
+      return version;
+    }
+    if (releases.length < 100) break;
+  }
+  return null;
+};
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
 
@@ -196,7 +217,7 @@ export class ElectronUpdater extends Context.Service<
     readonly setDisableDifferentialDownload: (value: boolean) => Effect.Effect<void>;
     readonly checkForUpdates: (
       manualInstall: boolean,
-    ) => Effect.Effect<void, ElectronUpdaterCheckForUpdatesError>;
+    ) => Effect.Effect<void | string | null, ElectronUpdaterCheckForUpdatesError>;
     readonly downloadUpdate: Effect.Effect<void, ElectronUpdaterDownloadUpdateError>;
     readonly prepareInstall: Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
     readonly quitAndInstall: (options: {
@@ -329,6 +350,11 @@ export const make = ElectronUpdater.of({
   ),
   checkForUpdates: Effect.fn("ElectronUpdater.checkForUpdates")(function (manualInstall) {
     const channel = autoUpdater.channel;
+    if (manualInstall && autoUpdater instanceof MacUpdater)
+      return Effect.tryPromise({
+        try: checkMacReleases,
+        catch: (cause) => new ElectronUpdaterCheckForUpdatesError({ channel, cause }),
+      });
     return Effect.tryPromise({
       try: () => {
         if (!manualInstall || !(autoUpdater instanceof AppImageUpdater))

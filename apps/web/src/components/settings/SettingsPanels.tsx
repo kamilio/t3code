@@ -314,7 +314,9 @@ function AboutVersionSection() {
           size="xs"
           variant="link"
           onClick={() =>
-            void ensureLocalApi().shell.openExternal(desktopDownloadPage(updateState.channel))
+            void ensureLocalApi().shell.openExternal(
+              desktopDownloadPage(updateState.channel, updateState.availableVersion),
+            )
           }
         >
           <T>Open downloads</T>

@@ -123,9 +123,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       title: m(msg("Manual update required")),
       message: m(msg`T3 Code ${{ version: updateState.availableVersion }} is available.`),
       detail: m(
-        msg(
-          "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
-        ),
+        msg("Download the new version from the GitHub release and replace the installed app."),
       ),
       buttons: [m(msg("Open downloads")), m(msg("Later"))],
       defaultId: 0,
@@ -133,7 +131,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
     });
     if (response === 0) {
       const shell = yield* ElectronShell.ElectronShell;
-      yield* shell.openExternal(desktopDownloadPage(updateState.channel));
+      yield* shell.openExternal(
+        desktopDownloadPage(updateState.channel, updateState.availableVersion),
+      );
     }
   } else if (updateState.status === "available") {
     const { response } = yield* electronDialog.showMessageBox({

@@ -839,13 +839,27 @@ const EnvironmentOrchestrationThreadHistoryErrors = [
 ] as const;
 
 export const DelegationRequest = Schema.Union([
-  Schema.Struct({ action: Schema.Literal("start"), input: OrchestratorMcpDelegateTaskInput }),
+  Schema.Struct({
+    action: Schema.Literal("start"),
+    cwd: Schema.optional(TrimmedNonEmptyString),
+    input: OrchestratorMcpDelegateTaskInput,
+  }),
   Schema.Struct({ action: Schema.Literal("status"), input: OrchestratorMcpTaskStatusInput }),
   Schema.Struct({ action: Schema.Literal("cancel"), input: OrchestratorMcpTaskCancelInput }),
   Schema.Struct({ action: Schema.Literal("models"), input: OrchestratorMcpCapabilitiesInput }),
 ]);
 
 class EnvironmentThreadCliHttpApi extends HttpApiGroup.make("threadCli")
+  .add(
+    HttpApiEndpoint.post("desktopUpdateCheck", "/api/orchestration/cli/desktop-update-check", {
+      headers: OptionalBearerHeaders,
+      success: Schema.Void,
+      error: [
+        EnvironmentScopeRequiredError,
+        OrchestratorMcpFailure.pipe(HttpApiSchema.status(400)),
+      ],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
   .add(
     HttpApiEndpoint.post("tool", "/api/orchestration/cli/tool", {
       headers: OptionalBearerHeaders,

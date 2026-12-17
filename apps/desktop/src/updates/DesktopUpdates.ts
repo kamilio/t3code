@@ -497,20 +497,29 @@ export const make = Effect.gen(function* () {
   );
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
   const userId = yield* HostProcess.UserId;
-  const manualInstall =
-    (mockUpdates || officialFeed) &&
-    environment.platform === "linux" &&
+  const forkMac =
+    environment.platform === "darwin" &&
     environment.isPackaged &&
-    !isDebPackage &&
-    Option.isNone(config.appImagePath) &&
-    policy.message === null &&
+    !mockUpdates &&
     policy.feedUrl === undefined &&
-    userId !== undefined &&
-    userId !== 0 &&
-    (yield* fileSystem.stat(environment.path.join(environment.resourcesPath, "..", "AppRun")).pipe(
-      Effect.map((info) => info.type === "File" && Option.contains(info.uid, userId)),
-      Effect.orElseSucceed(() => false),
-    ));
+    environment.appVersion.includes("-kamilio.");
+  const manualInstall =
+    forkMac ||
+    ((mockUpdates || officialFeed) &&
+      environment.platform === "linux" &&
+      environment.isPackaged &&
+      !isDebPackage &&
+      Option.isNone(config.appImagePath) &&
+      policy.message === null &&
+      policy.feedUrl === undefined &&
+      userId !== undefined &&
+      userId !== 0 &&
+      (yield* fileSystem
+        .stat(environment.path.join(environment.resourcesPath, "..", "AppRun"))
+        .pipe(
+          Effect.map((info) => info.type === "File" && Option.contains(info.uid, userId)),
+          Effect.orElseSucceed(() => false),
+        )));
 
   const resolveDisabledReason = Effect.sync(() => {
     return Option.fromNullishOr(
@@ -524,7 +533,10 @@ export const make = Effect.gen(function* () {
         manualInstall,
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig:
-          Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
+          forkMac ||
+          Option.isSome(appUpdateYmlConfig) ||
+          mockUpdates ||
+          policy.feedUrl !== undefined,
       }),
     );
   });
@@ -541,7 +553,8 @@ export const make = Effect.gen(function* () {
   const offerable = (version: string, state: DesktopUpdateState) =>
     Ref.get(releaseFloorRef).pipe(
       Effect.map((floor) => {
-        if (desktopUpdateChannelOf(version) !== state.channel) return false;
+        if ((!forkMac || !policy.allowNightly) && desktopUpdateChannelOf(version) !== state.channel)
+          return false;
         if (Option.isSome(floor) && compareSemverVersions(version, floor.value) < 0) return false;
         // Manual checks follow the saved track without a reinstall or a downgrade.
         if (manualInstall) return compareSemverVersions(version, environment.appVersion) > 0;
@@ -638,11 +651,16 @@ export const make = Effect.gen(function* () {
   ) {
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
     if (allowDowngrade && !manualInstall) yield* electronUpdater.setAllowDowngrade(true);
-    return yield* electronUpdater
-      .checkForUpdates(manualInstall)
-      .pipe(
-        Effect.ensuring(electronUpdater.setAllowDowngrade(restoreDowngrade).pipe(Effect.ignore)),
-      );
+    return yield* electronUpdater.checkForUpdates(manualInstall).pipe(
+      Effect.flatMap((version) =>
+        typeof version === "string"
+          ? handleUpdateAvailable({ version })
+          : version === null
+            ? handleUpdateNotAvailable
+            : Effect.void,
+      ),
+      Effect.ensuring(electronUpdater.setAllowDowngrade(restoreDowngrade).pipe(Effect.ignore)),
+    );
   });
 
   const checkForUpdates = Effect.fn("desktop.updates.checkForUpdates")(function* (

@@ -265,7 +265,9 @@ function ManualUpdateNotice({
             </Button>
             <Button
               size="sm"
-              onClick={() => void ensureLocalApi().shell.openExternal(desktopDownloadPage(channel))}
+              onClick={() =>
+                void ensureLocalApi().shell.openExternal(desktopDownloadPage(channel, version))
+              }
             >
               <T>Open downloads</T>
             </Button>

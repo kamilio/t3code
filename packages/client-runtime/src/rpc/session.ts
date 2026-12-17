@@ -262,6 +262,7 @@ export interface RpcSession {
 }
 
 export interface RpcSessionOptions {
+  readonly onDesktopUpdateCheck?: () => void;
   readonly omitKeybindings?: boolean;
   readonly keybindingsOverridesOnly?: boolean;
   readonly sparseSettings?: boolean;

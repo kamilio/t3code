@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 
-const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
+const CLI_RELEASE_REPOSITORY = "kamilio/t3code";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
@@ -103,10 +103,36 @@ export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
   return cliReleaseChannelOf(version) === "nightly" ? "nightly" : "latest";
 }
 
-export function desktopDownloadPage(channel: "latest" | "nightly"): string {
-  return channel === "nightly"
-    ? "https://t3.codes/download?channel=nightly"
-    : "https://t3.codes/download";
+export function desktopDownloadPage(
+  _channel: "latest" | "nightly",
+  version?: string | null,
+): string {
+  return version
+    ? CLI_RELEASES_PAGE_URL + "/tag/v" + encodeURIComponent(version)
+    : CLI_RELEASES_PAGE_URL;
+}
+
+export const GithubReleases = Schema.Array(
+  Schema.Struct({
+    tag_name: Schema.String,
+    draft: Schema.optional(Schema.Boolean),
+    assets: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.String }))),
+  }),
+);
+
+export function newestPublishedBuild(
+  releases: typeof GithubReleases.Type,
+  asset: (version: string) => string,
+) {
+  let newest: string | undefined;
+  for (const release of releases) {
+    const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(release.tag_name)?.[1];
+    if (release.draft || !version) continue;
+    const files = new Set(release.assets?.map((item) => item.name));
+    if (!files.has(asset(version)) || !files.has(CLI_RELEASE_CHECKSUMS_FILE)) continue;
+    if (!newest || compareSemverVersions(version, newest) > 0) newest = version;
+  }
+  return newest;
 }
 
 /**

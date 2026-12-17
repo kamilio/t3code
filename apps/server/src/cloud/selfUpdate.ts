@@ -24,6 +24,7 @@ import { HttpClient } from "effect/http";
 import {
   CLI_RELEASE_BASE_URL_ENV,
   cliReleaseChannelOf,
+  cliArchivePlatformKey,
   crossesReleaseTrack,
 } from "@t3tools/shared/cliRelease";
 
@@ -309,14 +310,13 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     capability === "boot-service" &&
     launcher.protocol !== undefined &&
     serverConfig.devUrl === undefined &&
-    channel !== "preview" &&
     managedUpdateRefusal(policy.document, channel) === undefined
   ) {
     let staged: string | undefined;
     const stageLatest = Effect.fn("cloud.server_self_update.stage_latest")(function* () {
       if (yield* Ref.get(installing)) return;
       const targetVersion = yield* mirror === undefined
-        ? resolveNewestVersion(channel)
+        ? resolveNewestVersion(channel, undefined, undefined, cliArchivePlatformKey(platform, arch))
         : resolveMirrorVersion(mirror, channel);
       if (
         !isExactServiceVersion(targetVersion) ||

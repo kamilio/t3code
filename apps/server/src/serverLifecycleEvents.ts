@@ -8,6 +8,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 type LifecycleEventInput =
+  | Omit<Extract<ServerLifecycleStreamEvent, { type: "desktopUpdateCheck" }>, "sequence">
   | Omit<Extract<ServerLifecycleStreamEvent, { type: "welcome" }>, "sequence">
   | Omit<Extract<ServerLifecycleStreamEvent, { type: "ready" }>, "sequence">
   | Omit<Extract<ServerLifecycleStreamEvent, { type: "legacyThreadMigration" }>, "sequence">;
@@ -44,10 +45,11 @@ const make = Effect.gen(function* () {
           ...event,
           sequence: nextSequence,
         } satisfies ServerLifecycleStreamEvent;
-        const nextEvents = [
-          nextEvent,
-          ...current.events.filter((entry) => entry.type !== nextEvent.type),
-        ];
+        // A check belongs only to currently connected clients.
+        const nextEvents =
+          event.type === "desktopUpdateCheck"
+            ? current.events
+            : [nextEvent, ...current.events.filter((entry) => entry.type !== nextEvent.type)];
         return [nextEvent, { sequence: nextSequence, events: nextEvents }] as const;
       }).pipe(
         Effect.tap((event) => PubSub.publish(pubsub, event)),

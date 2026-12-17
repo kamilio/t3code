@@ -1,4 +1,5 @@
 import {
+  ProjectId,
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   PullRequestOperationError,
@@ -30,7 +31,10 @@ import {
 } from "../auth/http.ts";
 import { PullRequestWatchService } from "../pullRequest/PullRequestWatchService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { assertLiveCaller, readCaller } from "../mcp/threadAccess.ts";
+import { ServerLifecycleEvents } from "../serverLifecycleEvents.ts";
+import { ProjectService } from "../project/ProjectService.ts";
+import * as Path from "effect/Path";
+import { assertLiveCaller, newCommandId, readCaller } from "../mcp/threadAccess.ts";
 import { McpInvocationContext, withRuntimeModeCeiling } from "../mcp/McpInvocationContext.ts";
 import { McpSessionRegistry } from "../mcp/McpSessionRegistry.ts";
 import { OrchestratorMcpService } from "../mcp/OrchestratorMcpService.ts";
@@ -84,7 +88,20 @@ export const layerThreadCli = HttpApiBuilder.group(
     const service = yield* OrchestratorMcpService;
     const watches = yield* PullRequestWatchService;
     const tools = yield* CliTools;
+    const lifecycle = yield* ServerLifecycleEvents;
     return handlers
+      .handle(
+        "desktopUpdateCheck",
+        Effect.fn("environment.threadCli.desktopUpdateCheck")(function* () {
+          const session = yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+          if (session.subject !== "cli")
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "A local CLI session is required.",
+            });
+          yield* lifecycle.publish({ version: 1, type: "desktopUpdateCheck", payload: {} });
+        }),
+      )
       .handle(
         "tool",
         Effect.fn("environment.threadCli.tool")(function* ({ payload }) {
@@ -224,8 +241,31 @@ export const layerThreadCli = HttpApiBuilder.group(
             Effect.provideService(McpInvocationContext, scope),
           );
           switch (payload.action) {
-            case "start":
-              return yield* service.delegateTask(scope, payload.input);
+            case "start": {
+              if (payload.cwd === undefined)
+                return yield* service.delegateTask(scope, payload.input);
+              const commandId = yield* newCommandId();
+              const { project } = yield* (yield* ProjectService)
+                .bootstrap({
+                  commandId,
+                  projectId: ProjectId.make(commandId),
+                  workspaceRoot: payload.cwd,
+                  title: (yield* Path.Path).basename(payload.cwd) || payload.cwd,
+                })
+                .pipe(
+                  Effect.mapError(
+                    (error) =>
+                      new OrchestratorMcpFailure({
+                        code: "invalid_request",
+                        message: error.message,
+                      }),
+                  ),
+                );
+              return yield* service.delegateTask(scope, {
+                ...payload.input,
+                target: { ...payload.input.target, projectId: project.id },
+              });
+            }
             case "models":
               return yield* service.capabilities(scope, payload.input);
             case "status":

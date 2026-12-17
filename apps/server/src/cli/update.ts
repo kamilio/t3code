@@ -1,5 +1,14 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerConfig from "../config.ts";
+import { serverClient } from "./runningServer.ts";
+import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  GithubReleases,
+  newestPublishedBuild,
+  cliArchivePlatformKey,
+  cliArchiveFileName,
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
   cliReleaseIndexPageUrl,
@@ -62,13 +71,7 @@ export class CliUpdateError extends Schema.TaggedError<CliUpdateError>()("CliUpd
   }
 }
 
-const ReleaseIndex = Schema.Array(
-  Schema.Struct({
-    tag_name: Schema.String,
-    draft: Schema.optional(Schema.Boolean),
-  }),
-);
-const decodeReleaseIndex = Schema.decodeUnknownEffect(Schema.fromJsonString(ReleaseIndex));
+const decodeReleaseIndex = Schema.decodeUnknownEffect(Schema.fromJsonString(GithubReleases));
 
 const RELEASE_INDEX_TIMEOUT = Duration.seconds(30);
 const RELEASE_INDEX_MAX_PAGES = 10;
@@ -106,6 +109,7 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
   channel: CliReleaseChannel,
   explicitGithubToken?: string | undefined,
   retryCommand?: string | undefined,
+  platformKey?: ReturnType<typeof cliArchivePlatformKey>,
 ) {
   const httpClient = yield* HttpClient.HttpClient;
   const environment = yield* HostProcess.Environment;
@@ -150,9 +154,11 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
           new CliUpdateError({ reason: "The t3 release index had an unexpected shape.", cause }),
       ),
     );
-    const version = newestCliReleaseVersion(releases, channel, {
-      includeDrafts: channel === "preview" && githubToken !== undefined,
-    });
+    const version = platformKey
+      ? newestPublishedBuild(releases, (v) => cliArchiveFileName(v, platformKey))
+      : newestCliReleaseVersion(releases, channel, {
+          includeDrafts: channel === "preview" && githubToken !== undefined,
+        });
     if (version !== undefined) return version;
     if (releases.length === 0) break;
   }
@@ -162,7 +168,7 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
       reason:
         githubToken === undefined
           ? `No published preview release was found. If it's behind auth, run \`${command}\`.`
-          : "No preview release was found. Make sure your GitHub token has access to pingdotgg/t3code.",
+          : "No preview release was found. Make sure your GitHub token has access to kamilio/t3code.",
     });
   }
   return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
@@ -338,10 +344,14 @@ export const findWindowsShim = (executablePath: string, versionsDir?: string) =>
   findWindowsShims(executablePath, versionsDir).pipe(Effect.map((shims) => shims[0]));
 
 const updateFlags = {
+  desktop: Flag.Boolean("desktop").pipe(
+    Flag.withDefault(false),
+    Flag.withDescription("Ask connected Kamil Code desktops to check GitHub for updates."),
+  ),
   ...projectLocationFlags,
   channel: Flag.Literals("channel", CLI_RELEASE_CHANNELS).pipe(
     Flag.withDescription(
-      "Release channel to follow. Defaults to the channel this t3 was published on.",
+      "Release channel to follow. Omit to consider all published builds for this platform.",
     ),
     Flag.optional,
   ),
@@ -366,7 +376,7 @@ const updateFlags = {
 
 const versionArgument = Argument.String("version").pipe(
   Argument.withDescription(
-    "Exact version to install. Defaults to the newest release on the channel.",
+    "Exact version to install. Defaults to the newest compatible published build.",
   ),
   Argument.optional,
 );
@@ -382,6 +392,24 @@ export const updateCommand = Command.make("update", {
     Effect.gen(function* () {
       const logLevel = yield* GlobalFlag.LogLevel;
       const config = yield* resolveCliAuthConfig(flags, logLevel);
+      if (flags.desktop) {
+        const state = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+        if (Option.isNone(state))
+          return yield* new CliUpdateError({ reason: "Start or connect to the server first." });
+        const origin = state.value.origin;
+        return yield* Effect.gen(function* () {
+          const client = yield* serverClient(origin, [AuthOrchestrationOperateScope]);
+          yield* client.threadCli.desktopUpdateCheck({ headers: {} });
+          yield* Console.log(
+            "Sent an update check to connected desktops. Review any available release on the Mac.",
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            EnvironmentAuth.layerRuntime.pipe(Layer.provide(ServerConfig.layer(config))),
+          ),
+        );
+      }
       return yield* runUpdate({
         baseDir: config.baseDir,
         logsDir: config.logsDir,
@@ -493,11 +521,18 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     input.requestedVersion !== undefined
       ? Effect.succeed(input.requestedVersion)
       : mirror === undefined
-        ? resolveNewestVersion(channel, githubToken, retryCommand)
+        ? resolveNewestVersion(
+            channel,
+            githubToken,
+            retryCommand,
+            input.channel === undefined ? cliArchivePlatformKey(platform, arch) : undefined,
+          )
         : resolveMirrorVersion(mirror, channel)
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
   const targetChannel = cliReleaseChannelOf(targetVersion);
 
+  const targetRefusal = managedUpdateRefusal(policy.document, targetChannel);
+  if (targetRefusal !== undefined) return yield* new CliUpdateError({ reason: targetRefusal });
   const currentChannel = cliReleaseChannelOf(currentVersion);
   if (targetChannel === "preview" && currentChannel !== "preview") {
     yield* Console.log(
@@ -670,7 +705,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       }
       return Effect.fail(
         new CliUpdateError({
-          reason: `No release archive was found for t3@${targetVersion}. Make sure the release exists and your GitHub token has access to pingdotgg/t3code.`,
+          reason: `No release archive was found for t3@${targetVersion}. Make sure the release exists and your GitHub token has access to kamilio/t3code.`,
         }),
       );
     }),

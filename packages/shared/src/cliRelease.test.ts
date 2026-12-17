@@ -1,8 +1,32 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { cliArchiveTarCommand, newestCliReleaseVersion, parseChecksums } from "./cliRelease.ts";
+import {
+  newestPublishedBuild,
+  cliArchiveTarCommand,
+  newestCliReleaseVersion,
+  parseChecksums,
+} from "./cliRelease.ts";
 
 describe("cliRelease", () => {
+  it("offers published fork prereleases with matching assets and checksums", () => {
+    const dmg = (v: string) => "Kamil-Code-" + v + "-arm64.dmg";
+    const build = (v: string) => ({
+      tag_name: "v" + v,
+      assets: [{ name: dmg(v) }, { name: "SHA256SUMS" }],
+    });
+    expect(
+      newestPublishedBuild(
+        [
+          { ...build("1.0.1"), draft: true },
+          { tag_name: "v1.0.0" },
+          build("1.0.0-kamilio.9"),
+          build("1.0.0-kamilio.10"),
+        ],
+        dmg,
+      ),
+    ).toBe("1.0.0-kamilio.10");
+  });
+
   it("parses sha256sum output including binary-mode markers", () => {
     const checksums = parseChecksums(
       [
