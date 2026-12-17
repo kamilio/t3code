@@ -13,6 +13,7 @@ import {
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
   ProjectId,
+  PullRequestOperationError,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -49,7 +50,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
-import { serverClient } from "./runningServer.ts";
+import { serverClient, type ServerClient } from "./runningServer.ts";
 
 /**
  * Short enough that a run which stops to ask the user something is noticed
@@ -1448,14 +1449,13 @@ export const threadCommand = Command.make("thread").pipe(
   ]),
 );
 
-const decodeDelegation = Schema.decodeEffect(DelegationRequest);
-const delegate = Effect.fn("cli.delegate")(function* (
+const runThreadCli = Effect.fn("cli.runThreadCli")(function* <A, E>(
   flags: { readonly baseDir: Option.Option<string> },
-  payload: typeof DelegationRequest.Encoded,
+  run: (client: ServerClient["threadCli"], threadId: ThreadId) => Effect.Effect<A, E>,
 ) {
   const parent = (yield* HostProcess.Environment)[AGENT_THREAD_ENV]?.trim();
   if (!parent)
-    return yield* new ThreadUsageError({ detail: "Run t3 delegate inside an active T3 thread." });
+    return yield* new ThreadUsageError({ detail: "Run this command in an active T3 thread." });
   const threadId = yield* decodeThreadId(parent);
   const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
     quietLogs: true,
@@ -1468,17 +1468,7 @@ const delegate = Effect.fn("cli.delegate")(function* (
   const origin = runtimeState.value.origin;
   return yield* Effect.gen(function* () {
     const client = yield* serverClient(origin, [AuthOrchestrationOperateScope]);
-    const result = yield* client.delegation
-      .delegate({
-        params: { threadId },
-        headers: {},
-        payload: yield* decodeDelegation(payload),
-      })
-      .pipe(
-        Effect.catchIf(Schema.is(OrchestratorMcpFailure), (error) =>
-          Effect.fail(new ThreadUsageError({ detail: error.message })),
-        ),
-      );
+    const result = yield* run(client.threadCli, threadId);
     yield* printJson(result);
   }).pipe(
     Effect.timeout("60 seconds"),
@@ -1492,6 +1482,67 @@ const delegate = Effect.fn("cli.delegate")(function* (
     ),
   );
 });
+
+const decodeDelegation = Schema.decodeEffect(DelegationRequest);
+const delegate = Effect.fn("cli.delegate")(function* (
+  flags: { readonly baseDir: Option.Option<string> },
+  request: typeof DelegationRequest.Encoded,
+) {
+  const payload = yield* decodeDelegation(request);
+  return yield* runThreadCli(flags, (client, threadId) =>
+    client
+      .delegate({ params: { threadId }, headers: {}, payload })
+      .pipe(
+        Effect.catchIf(Schema.is(OrchestratorMcpFailure), (error) =>
+          Effect.fail(new ThreadUsageError({ detail: error.message })),
+        ),
+      ),
+  );
+});
+
+const prUrl = Argument.String("url").pipe(Argument.withDescription("Full pull request URL."));
+const setWatch = Effect.fn("cli.pr.setWatch")(function* (
+  flags: { readonly baseDir: Option.Option<string>; readonly url: string },
+  watching: boolean,
+  until?: "checks" | "merged",
+) {
+  return yield* runThreadCli(flags, (client, threadId) =>
+    client
+      .watchPullRequest({
+        params: { threadId },
+        headers: {},
+        payload: { url: flags.url, watching, until },
+      })
+      .pipe(
+        Effect.catchIf(Schema.is(PullRequestOperationError), (error) =>
+          Effect.fail(new ThreadUsageError({ detail: error.message })),
+        ),
+      ),
+  );
+}, reportThreadErrors);
+
+export const prCommand = Command.make("pr").pipe(
+  Command.withDescription("Manage pull request watches for the current thread."),
+  Command.withSubcommands([
+    Command.make("watch", {
+      ...projectLocationFlags,
+      url: prUrl,
+      until: Flag.Literals("until", ["checks", "merged"]).pipe(
+        Flag.withDescription(
+          "Watch through checks or until merge or close. New watches default to checks.",
+        ),
+        Flag.optional,
+      ),
+    }).pipe(
+      Command.withDescription("Link a pull request and wake this thread on updates."),
+      Command.withHandler((flags) => setWatch(flags, true, Option.getOrUndefined(flags.until))),
+    ),
+    Command.make("unwatch", { ...projectLocationFlags, url: prUrl }).pipe(
+      Command.withDescription("Stop monitoring a pull request and keep its link."),
+      Command.withHandler((flags) => setWatch(flags, false)),
+    ),
+  ]),
+);
 
 const delegateStart = Command.make("start", {
   ...projectLocationFlags,

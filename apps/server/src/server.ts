@@ -59,6 +59,7 @@ import * as AsarSafeFileSystem from "./AsarSafeFileSystem.ts";
 import * as ProcessLauncher from "./process/ProcessLauncher.ts";
 import * as SpawnWorker from "./process/SpawnWorker.ts";
 import * as NodePtyAdapter from "./terminal/NodePtyAdapter.ts";
+import * as PullRequestWatchService from "./pullRequest/PullRequestWatchService.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
 import * as PreviewHttp from "./preview/http.ts";
 import * as ThreadBrowser from "./preview/ThreadBrowser.ts";
@@ -988,7 +989,8 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(PeerClientPairingHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
       Layer.provide(CloudHttp.layer),
       Layer.provide(
-        OrchestrationHttp.layerDelegation.pipe(
+        OrchestrationHttp.layerThreadCli.pipe(
+          Layer.provide(PullRequestWatchService.layer),
           Layer.provide(OrchestratorMcpService.layer),
           Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
         ),

@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
+  PullRequestOperationError,
   OrchestratorMcpFailure,
   managedCapabilityDenial,
   EnvironmentHttpApi,
@@ -25,6 +26,7 @@ import {
   failEnvironmentNotFound,
   requireEnvironmentScope,
 } from "../auth/http.ts";
+import { PullRequestWatchService } from "../pullRequest/PullRequestWatchService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { assertLiveCaller, readCaller } from "../mcp/threadAccess.ts";
 import { McpInvocationContext, withRuntimeModeCeiling } from "../mcp/McpInvocationContext.ts";
@@ -73,53 +75,103 @@ function isThreadNotFound(error: unknown): boolean {
   );
 }
 
-export const layerDelegation = HttpApiBuilder.group(
+export const layerThreadCli = HttpApiBuilder.group(
   EnvironmentHttpApi,
-  "delegation",
+  "threadCli",
   Effect.fnUntraced(function* (handlers) {
     const service = yield* OrchestratorMcpService;
-    return handlers.handle(
-      "delegate",
-      Effect.fn("environment.orchestration.delegate")(function* ({ params, payload }) {
-        const session = yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-        if (session.subject !== "cli") {
-          return yield* new OrchestratorMcpFailure({
-            code: "capability_denied",
-            message: "Delegation requires a local CLI session.",
-          });
-        }
-        const parent = yield* (yield* McpSessionRegistry).activeThread(params.threadId);
-        if (!parent) {
-          return yield* new OrchestratorMcpFailure({
-            code: "parent_not_active",
-            message: "Run this command in an active T3 agent thread.",
-          });
-        }
+    const watches = yield* PullRequestWatchService;
+    return handlers
+      .handle(
+        "watchPullRequest",
+        Effect.fn("environment.threadCli.watchPullRequest")(function* ({ params, payload }) {
+          const session = yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+          const operation = payload.watching ? "watch" : "unwatch";
+          if (session.subject !== "cli")
+            return yield* new PullRequestOperationError({
+              operation,
+              detail: "A local CLI session is required.",
+            });
+          const thread = yield* (yield* ThreadManagementService.ThreadManagementService)
+            .getThreadShell(params.threadId)
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new PullRequestOperationError({
+                    operation,
+                    cause,
+                    detail: "Could not read the current thread.",
+                  }),
+              ),
+            );
+          if (
+            !thread ||
+            thread.deletedAt !== null ||
+            thread.archivedAt !== null ||
+            thread.activeRunId === null
+          ) {
+            return yield* new PullRequestOperationError({
+              operation,
+              detail: "Run this command in an active T3 thread.",
+            });
+          }
+          return yield* watches
+            .setWatching({
+              threadId: params.threadId,
+              target: { url: payload.url },
+              watching: payload.watching,
+              until: payload.until,
+            })
+            .pipe(
+              Effect.mapError(
+                (error) => new PullRequestOperationError({ operation, detail: error.message }),
+              ),
+            );
+        }),
+      )
+      .handle(
+        "delegate",
+        Effect.fn("environment.orchestration.delegate")(function* ({ params, payload }) {
+          const session = yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+          if (session.subject !== "cli") {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "Delegation requires a local CLI session.",
+            });
+          }
+          const parent = yield* (yield* McpSessionRegistry).activeThread(params.threadId);
+          if (!parent) {
+            return yield* new OrchestratorMcpFailure({
+              code: "parent_not_active",
+              message: "Run this command in an active T3 agent thread.",
+            });
+          }
 
-        const policy = (yield* ServerSettingsService).managedPolicy;
-        const scope = withRuntimeModeCeiling(
-          {
-            ...parent,
-            linkedEnvironments: managedCapabilityDenial(policy, "linkedEnvironments") === undefined,
-          },
-          policy?.limits?.maxRuntimeMode,
-        );
-        yield* readCaller().pipe(
-          Effect.flatMap(assertLiveCaller),
-          Effect.provideService(McpInvocationContext, scope),
-        );
-        switch (payload.action) {
-          case "start":
-            return yield* service.delegateTask(scope, payload.input);
-          case "models":
-            return yield* service.capabilities(scope, payload.input);
-          case "status":
-            return yield* service.taskStatus(scope, payload.input.taskId);
-          case "cancel":
-            return yield* service.cancelTask(scope, payload.input);
-        }
-      }),
-    );
+          const policy = (yield* ServerSettingsService).managedPolicy;
+          const scope = withRuntimeModeCeiling(
+            {
+              ...parent,
+              linkedEnvironments:
+                managedCapabilityDenial(policy, "linkedEnvironments") === undefined,
+            },
+            policy?.limits?.maxRuntimeMode,
+          );
+          yield* readCaller().pipe(
+            Effect.flatMap(assertLiveCaller),
+            Effect.provideService(McpInvocationContext, scope),
+          );
+          switch (payload.action) {
+            case "start":
+              return yield* service.delegateTask(scope, payload.input);
+            case "models":
+              return yield* service.capabilities(scope, payload.input);
+            case "status":
+              return yield* service.taskStatus(scope, payload.input.taskId);
+            case "cancel":
+              return yield* service.cancelTask(scope, payload.input);
+          }
+        }),
+      );
   }),
 );
 

@@ -33,7 +33,7 @@ import type { servicePreflightCommand } from "./cli/servicePreflight.ts";
 import type { speechWorkerCommand } from "./cli/speechWorker.ts";
 import type { sshHelperCommand } from "./cli/sshHelper.ts";
 import type { themeCommand } from "./cli/theme.ts";
-import type { delegateCommand, threadCommand } from "./cli/thread.ts";
+import type { delegateCommand, prCommand, threadCommand } from "./cli/thread.ts";
 import type { traceCommand } from "./cli/trace.ts";
 import type { triageCommand } from "./cli/triage.ts";
 import type { uninstallCommand } from "./cli/uninstall.ts";
@@ -123,6 +123,7 @@ type LoadedCliSubcommand =
   | typeof mcpCommand
   | typeof browserCommand
   | typeof projectCommand
+  | typeof prCommand
   | typeof delegateCommand
   | typeof threadCommand
   | typeof feedbackCommand
@@ -221,6 +222,11 @@ function makeSubcommandEntries(
       name: "project",
       description: "Manage projects.",
       load: () => import("./cli/project.ts").then((m) => m.projectCommand),
+    },
+    {
+      name: "pr",
+      description: "Manage pull request watches for the current thread.",
+      load: () => import("./cli/thread.ts").then((m) => m.prCommand),
     },
     {
       name: "delegate",

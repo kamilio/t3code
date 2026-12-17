@@ -21,6 +21,7 @@ import {
   OrchestratorMcpTaskStatusInput,
   OrchestratorMcpFailure,
 } from "./orchestratorMcp.ts";
+import { PullRequestWatchUntil } from "./threadPullRequest.ts";
 import { BrowserLinkTarget } from "./settings.ts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
@@ -114,6 +115,7 @@ import {
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
 import {
+  PullRequestChecksState,
   PullRequestDiffInput,
   PullRequestDiffResult,
   PullRequestOperationError,
@@ -843,19 +845,50 @@ export const DelegationRequest = Schema.Union([
   Schema.Struct({ action: Schema.Literal("models"), input: OrchestratorMcpCapabilitiesInput }),
 ]);
 
-class EnvironmentDelegationHttpApi extends HttpApiGroup.make("delegation").add(
-  HttpApiEndpoint.post("delegate", "/api/orchestration/threads/:threadId/delegate", {
-    headers: OptionalBearerHeaders,
-    params: EnvironmentOrchestrationThreadSnapshotParams,
-    payload: DelegationRequest,
-    success: Schema.Union([
-      OrchestratorMcpDelegateTaskResult,
-      OrchestratorMcpTaskCancelResult,
-      OrchestratorMcpCapabilitiesResult,
-    ]),
-    error: [EnvironmentScopeRequiredError, OrchestratorMcpFailure.pipe(HttpApiSchema.status(400))],
-  }).middleware(EnvironmentAuthenticatedAuth),
-) {}
+class EnvironmentThreadCliHttpApi extends HttpApiGroup.make("threadCli")
+  .add(
+    HttpApiEndpoint.post(
+      "watchPullRequest",
+      "/api/orchestration/threads/:threadId/pull-request-watch",
+      {
+        headers: OptionalBearerHeaders,
+        params: EnvironmentOrchestrationThreadSnapshotParams,
+        payload: Schema.Struct({
+          url: TrimmedNonEmptyString,
+          watching: Schema.Boolean,
+          until: Schema.optional(PullRequestWatchUntil),
+        }),
+        success: Schema.Struct({
+          url: Schema.String,
+          host: Schema.String,
+          repository: Schema.String,
+          number: Schema.Number,
+          watching: Schema.Boolean,
+          wasWatching: Schema.Boolean,
+          state: Schema.optional(Schema.Literals(["merged", "closed"])),
+          checksState: Schema.optional(PullRequestChecksState),
+          snoozedUntil: Schema.optional(Schema.String),
+        }),
+        error: [EnvironmentScopeRequiredError, PullRequestOperationError],
+      },
+    ).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("delegate", "/api/orchestration/threads/:threadId/delegate", {
+      headers: OptionalBearerHeaders,
+      params: EnvironmentOrchestrationThreadSnapshotParams,
+      payload: DelegationRequest,
+      success: Schema.Union([
+        OrchestratorMcpDelegateTaskResult,
+        OrchestratorMcpTaskCancelResult,
+        OrchestratorMcpCapabilitiesResult,
+      ]),
+      error: [
+        EnvironmentScopeRequiredError,
+        OrchestratorMcpFailure.pipe(HttpApiSchema.status(400)),
+      ],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  ) {}
 
 class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
   .add(
@@ -1338,7 +1371,7 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentAuthHttpApi)
   .add(EnvironmentMcpOAuthHttpApi)
   .add(EnvironmentOrchestrationHttpApi)
-  .add(EnvironmentDelegationHttpApi)
+  .add(EnvironmentThreadCliHttpApi)
   .add(EnvironmentPullRequestsHttpApi)
   .add(EnvironmentPreviewHttpApi)
   .add(EnvironmentProjectsHttpApi)
