@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [arm64]
-    runs-on: macos-26
+    runs-on: macos-15-intel
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 50
@@ -28,8 +28,18 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 26.14.0
+      - run: npm install --global pnpm@12.26.0
+      - id: store
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ${{ steps.store.outputs.path }}
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: kamil-mac-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: kamil-mac-${{ runner.arch }}-
       - run: |
-          npm install --global pnpm@12.26.0
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           pnpm install --frozen-lockfile
       - name: Build and verify Kamil Code

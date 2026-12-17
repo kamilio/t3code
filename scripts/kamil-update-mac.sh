@@ -52,7 +52,7 @@ else
   app="$work/out/mac-arm64/Kamil Code.app"
 fi
 [[ $(app_version "$app") == "$version" ]]
-lipo -verify_arch arm64 "$app/Contents/MacOS/Kamil Code"
+lipo "$app/Contents/MacOS/Kamil Code" -verify_arch arm64
 if pgrep -x "Kamil Code" >/dev/null; then
   echo "Quit Kamil Code, then press Return to finish the update."
   read -r </dev/tty
