@@ -9,6 +9,8 @@ import {
   type OrchestrationProjectShell,
 } from "@t3tools/contracts";
 import { dedupeHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import { CliTools } from "../mcp/McpHttpServer.ts";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -81,7 +83,68 @@ export const layerThreadCli = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const service = yield* OrchestratorMcpService;
     const watches = yield* PullRequestWatchService;
+    const tools = yield* CliTools;
     return handlers
+      .handle(
+        "tool",
+        Effect.fn("environment.threadCli.tool")(function* ({ payload }) {
+          const session = yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+          const invalid = (message: string) =>
+            new OrchestratorMcpFailure({ code: "invalid_request", message });
+          if (session.subject !== "cli") return yield* invalid("A local CLI session is required.");
+          const settings = yield* ServerSettingsService;
+          const policy = settings.managedPolicy;
+          const flags = yield* settings.getSettings.pipe(
+            Effect.mapError(() => invalid("Cannot read server settings.")),
+          );
+          const parent = payload.threadId
+            ? yield* (yield* McpSessionRegistry).activeThread(payload.threadId)
+            : undefined;
+          if (payload.threadId && !parent)
+            return yield* invalid("Run this command in an active T3 agent thread.");
+          const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
+            .getEnvironmentId;
+          const scope = withRuntimeModeCeiling(
+            {
+              ...(parent ?? {
+                environmentId,
+                issuedAt: yield* Clock.currentTimeMillis,
+                requestNamespace: "cli:" + session.sessionId,
+                thread: undefined,
+                client: {
+                  sessionId: session.sessionId,
+                  label: "t3 cli",
+                  access: "full-access" as const,
+                },
+                capabilities: new Set(["orchestration", "worktree", "pull-requests"] as const),
+              }),
+              workflows: flags.workflowsEnabled,
+              threadGroups: flags.threadGroupsEnabled,
+              linkedEnvironments:
+                managedCapabilityDenial(policy, "linkedEnvironments") === undefined,
+            },
+            policy?.limits?.maxRuntimeMode,
+          );
+          if (parent)
+            yield* readCaller().pipe(
+              Effect.flatMap(assertLiveCaller),
+              Effect.provideService(McpInvocationContext, scope),
+            );
+          const { name, args } = payload;
+          const available = yield* Effect.sync(
+            () => new Map([...tools].filter(([, tool]) => tool.enabled())),
+          ).pipe(Effect.provideService(McpInvocationContext, scope));
+          if (payload.describe && !name) return { result: [...available.keys()].sort() };
+          const tool = available.get(name);
+          if (!tool) return yield* invalid("Unknown CLI tool: " + name);
+          if (payload.describe)
+            return { result: { description: tool.description, input: tool.input } };
+          if (name === "request_secret" && "value" in args)
+            return yield* invalid("Enter secrets in the private card.");
+          const result = yield* tool.run(args, scope);
+          return { result: result ?? {} };
+        }),
+      )
       .handle(
         "watchPullRequest",
         Effect.fn("environment.threadCli.watchPullRequest")(function* ({ params, payload }) {

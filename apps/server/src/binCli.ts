@@ -33,7 +33,13 @@ import type { servicePreflightCommand } from "./cli/servicePreflight.ts";
 import type { speechWorkerCommand } from "./cli/speechWorker.ts";
 import type { sshHelperCommand } from "./cli/sshHelper.ts";
 import type { themeCommand } from "./cli/theme.ts";
-import type { delegateCommand, prCommand, threadCommand } from "./cli/thread.ts";
+import type {
+  secretCommand,
+  toolCommand,
+  delegateCommand,
+  prCommand,
+  threadCommand,
+} from "./cli/thread.ts";
 import type { traceCommand } from "./cli/trace.ts";
 import type { triageCommand } from "./cli/triage.ts";
 import type { uninstallCommand } from "./cli/uninstall.ts";
@@ -124,6 +130,8 @@ type LoadedCliSubcommand =
   | typeof browserCommand
   | typeof projectCommand
   | typeof prCommand
+  | typeof secretCommand
+  | typeof toolCommand
   | typeof delegateCommand
   | typeof threadCommand
   | typeof feedbackCommand
@@ -227,6 +235,17 @@ function makeSubcommandEntries(
       name: "pr",
       description: "Manage pull request watches for the current thread.",
       load: () => import("./cli/thread.ts").then((m) => m.prCommand),
+    },
+    {
+      name: "secret",
+      description: "Collect private input in the current thread.",
+      load: () => import("./cli/thread.ts").then((m) => m.secretCommand),
+    },
+    {
+      name: "tool",
+      description:
+        "List actions, show the named action's schema, or run with JSON arguments. Use {} for no arguments or - for stdin.",
+      load: () => import("./cli/thread.ts").then((m) => m.toolCommand),
     },
     {
       name: "delegate",

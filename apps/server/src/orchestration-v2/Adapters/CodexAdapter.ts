@@ -203,7 +203,10 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  buildWorkspaceInstructions,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
   CODEX_DRIVER_KIND,
@@ -1026,7 +1029,18 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
               homeWidgets: input.homeWidgetsAvailable === true,
             },
           )
-        : undefined;
+        : input.hasT3Mcp === false
+          ? {
+              t3_code_runtime: {
+                kind: "application" as const,
+                value: buildRuntimeInstructions({
+                  harness: "Codex",
+                  model: input.modelSelection.model,
+                  reasoningEffort: effort ?? undefined,
+                }),
+              },
+            }
+          : undefined;
     // Its own entry, so the folder list reaches the model without T3 Code's MCP tools too.
     const workspaceInstructions = buildWorkspaceInstructions(input.runtimePolicy);
     const workspaceContext =
@@ -1905,7 +1919,10 @@ function codexThreadRuntimeParams(input: {
       // A partial entry for a server Codex has no definition of fails the thread, so only the
       // names its config defines are switched off.
       ...Object.fromEntries(
-        (tools.disabledAgentMcpServers ?? [])
+        (mcpSession === undefined
+          ? (input.mcpServerNames?.all ?? [])
+          : (tools.disabledAgentMcpServers ?? [])
+        )
           .filter(
             (name) =>
               (input.mcpServerNames?.all ?? []).includes(name) &&

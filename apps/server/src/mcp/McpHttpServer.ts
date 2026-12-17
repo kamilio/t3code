@@ -2003,8 +2003,99 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
-export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
-    Layer.provide(ToolFailures.layer),
-  ),
+export class CliTools extends Context.Service<
+  CliTools,
+  Map<
+    string,
+    {
+      enabled: () => boolean;
+      description: string | undefined;
+      input: unknown;
+      run: (
+        args: Record<string, unknown>,
+        scope: McpInvocationContext.McpInvocationScope,
+      ) => Effect.Effect<unknown, OrchestratorMcpFailure>;
+    }
+  >
+>()("t3/mcp/McpHttpServer/CliTools") {}
+export const layerCliTools = Layer.effect(
+  CliTools,
+  Effect.sync(() => new Map()),
 );
+
+const cliToolkit = <Tools extends Record<string, Tool.Any>, EX, RX>(
+  toolkit: Toolkit.Toolkit<Tools>,
+  handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
+) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const registry = yield* CliTools;
+      const built = yield* decodeAsAdvertised(toolkit);
+      const services =
+        yield* Effect.context<
+          Exclude<Tool.Requirements<Tools[keyof Tools]>, McpInvocationContext.McpInvocationContext>
+        >();
+      for (const name of Object.keys(toolkit.tools) as Array<keyof Tools & string>) {
+        const tool = toolkit.tools[name]!;
+        if (name.startsWith("t3_mcp_")) continue;
+        registry.set(name, {
+          enabled: () => isToolRegistrationEnabled(tool.annotations),
+          description: Tool.getDescription(tool),
+          input: advertisedJsonSchema(tool),
+          run: (args, scope) => {
+            const failure = (error: unknown) =>
+              new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message:
+                  Predicate.hasProperty(error, "message") && typeof error.message === "string"
+                    ? error.message
+                    : "Action failed: " + name,
+              });
+            return built.handle(name, args as Schema.Json).pipe(
+              Stream.unwrap,
+              Stream.run(Sink.last()),
+              Effect.flatMap(Effect.fromOption),
+              Effect.flatMap((result) =>
+                result.isFailure
+                  ? Effect.fail(failure(result.encodedResult))
+                  : Effect.succeed(result.encodedResult),
+              ),
+              Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+              Effect.mapError(failure),
+              Effect.provideContext(services as Context.Context<unknown>),
+            );
+          },
+        });
+      }
+    }),
+  ).pipe(Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)));
+
+export const layerCli = Layer.mergeAll(
+  cliToolkit(OrchestratorToolkit, OrchestratorHandlers.layer).pipe(
+    Layer.provide(OrchestratorMcpService.layer),
+    Layer.provide(ThreadMetadataMcpService.layer),
+  ),
+  cliToolkit(ThreadToolkit, ThreadHandlers.layer),
+  cliToolkit(WorkflowToolkit, WorkflowHandlers.layer),
+  cliToolkit(MessageToolkit, MessageHandlers.layer),
+  cliToolkit(ProjectToolkit, ProjectHandlers.layer),
+  cliToolkit(WorktreeToolkit, WorktreeHandlers.layer).pipe(Layer.provide(WorktreeMcpService.layer)),
+  cliToolkit(ThemeToolkit, ThemeHandlers.layer).pipe(Layer.provide(ThreadCommandExecutor.layer)),
+  cliToolkit(EnvironmentToolkit, EnvironmentHandlers.layer).pipe(
+    Layer.provide(ThreadCommandExecutor.layer),
+  ),
+  cliToolkit(AttachmentToolkit, AttachmentHandlers.layer).pipe(
+    Layer.provide(PendingUploadOwners.layer),
+  ),
+  cliToolkit(PullRequestsToolkit, PullRequestsHandlers.layer).pipe(
+    Layer.provide(PullRequestWatchService.layer),
+  ),
+  cliToolkit(IssuesToolkit, IssuesHandlers.layer),
+  cliToolkit(PreviewStandardToolkit, PreviewHandlers.layerStandard),
+  cliToolkit(PreviewSnapshotToolkit, PreviewHandlers.layerSnapshot),
+  cliToolkit(PreviewControlsToolkit, PreviewControlsHandlers.layer),
+  cliToolkit(DeviceStandardToolkit, DeviceHandlers.layerStandard),
+  cliToolkit(DeviceScreenshotToolkit, DeviceHandlers.layerScreenshot),
+  cliToolkit(HtmlRenderToolkit, HtmlHandlers.layerRender).pipe(Layer.provide(HtmlRender.layer)),
+  cliToolkit(HtmlPreviewToolkit, HtmlHandlers.layerPreview).pipe(Layer.provide(HtmlRender.layer)),
+).pipe(Layer.provide(ToolFailures.layer));

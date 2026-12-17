@@ -212,7 +212,12 @@ describe("CodexAdapter runtime policy", () => {
             assert.equal(params.effort, reasoningEffort);
             // Some Responses providers reject `detailed`; `auto` is the most detailed a model supports.
             assert.equal(params.summary, "auto");
-            assert.equal(params.additionalContext !== undefined, hasT3Mcp === true);
+            assert.include(
+              params.additionalContext?.["t3_code_runtime"]?.value,
+              "t3 secret request",
+            );
+            if (!hasT3Mcp)
+              assert.deepEqual(Object.keys(params.additionalContext ?? {}), ["t3_code_runtime"]);
           }
         }
       }),
@@ -288,7 +293,10 @@ describe("CodexAdapter runtime policy", () => {
       assert.deepEqual((yield* build("approval-required")).sandboxPolicy, { type: "readOnly" });
       assert.deepEqual((yield* build("full-access")).sandboxPolicy, { type: "dangerFullAccess" });
       // The folder list reaches the model without T3 Code's MCP tools.
-      assert.deepEqual(Object.keys(autoAcceptEdits.additionalContext ?? {}), ["t3_code_workspace"]);
+      assert.deepEqual(Object.keys(autoAcceptEdits.additionalContext ?? {}), [
+        "t3_code_runtime",
+        "t3_code_workspace",
+      ]);
       assert.include(
         autoAcceptEdits.additionalContext?.["t3_code_workspace"]?.value,
         "- api (Git repository): /work/api",

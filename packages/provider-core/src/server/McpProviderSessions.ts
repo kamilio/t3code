@@ -94,6 +94,9 @@ export class McpProviderSessions extends Context.Service<
       matches: (failure: StartupFailure) => boolean,
     ) => Effect.Effect<void>;
     readonly set: (config: McpProviderSessionConfig) => Effect.Effect<void>;
+    readonly readInternal?: (
+      threadId: ThreadId,
+    ) => Effect.Effect<McpProviderSessionConfig | undefined>;
     readonly read: (threadId: ThreadId) => Effect.Effect<McpProviderSessionConfig | undefined>;
     readonly clear: (threadId: ThreadId) => Effect.Effect<void>;
     readonly recordHtmlRender: (
@@ -577,3 +580,12 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(McpProviderSessions, make);
+// Keep run identity in the session manager. Providers receive no MCP endpoint or token.
+export const layerCliOnly = Layer.effect(
+  McpProviderSessions,
+  Effect.map(make, (sessions) => ({
+    ...sessions,
+    read: () => Effect.undefined,
+    readInternal: sessions.read,
+  })),
+);

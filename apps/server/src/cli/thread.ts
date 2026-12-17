@@ -25,6 +25,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -42,7 +43,7 @@ import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
-import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import { AcpMcpBridgeError, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
 import { expandHomePath } from "../os-jank.ts";
 import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
@@ -179,6 +180,10 @@ export const reportThreadErrors = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     ),
   );
 
+const isToolFailure = Schema.is(OrchestratorMcpFailure);
+const decodeToolArgs = Schema.decodeOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
 const decodeFailureText = Schema.decodeUnknownOption(Schema.fromJsonString(OrchestratorMcpFailure));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 export const printJson = (value: unknown) => Console.log(encodeJson(value));
@@ -261,17 +266,10 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
 };
 export type ThreadTools = ReturnType<typeof makeThreadTools>;
 
-export const ThreadToolSessionConnector = Context.Reference<typeof mcpToolSession>(
-  "@t3tools/server/cli/thread/ThreadToolSessionConnector",
-  {
-    defaultValue: () => mcpToolSession,
-  },
-);
+export const ThreadToolSessionConnector = Context.Reference<
+  () => Effect.Effect<McpToolSession> | undefined
+>("@t3tools/server/cli/thread/ThreadToolSessionConnector", { defaultValue: () => () => undefined });
 
-/**
- * Signs in as a short-lived MCP client of the running server, the same way an
- * outside agent does, and revokes that session when the command ends.
- */
 export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function* <A, E, R>(
   flags: {
     readonly baseDir: Option.Option<string>;
@@ -289,28 +287,30 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
       return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
     }
     const origin = runtimeState.value.origin;
-    const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const issued = yield* Effect.acquireRelease(
-      environmentAuth.issueMcpClientSession({
-        label: flags.clientLabel ?? "t3 thread cli",
-        // The CLI runs as the machine's owner. New threads still start at
-        // the project's default mode, never at this ceiling by default.
-        access: "full-access",
-        peerLink: false,
-        client: { deviceType: "bot" },
-      }),
-      (session) =>
-        environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
-    );
-    const connectSession = yield* ThreadToolSessionConnector;
-    const session = yield* connectSession({
-      endpoint: new URL("/mcp", origin).href,
-      authorization: `Bearer ${issued.token}`,
-      clientName: "t3-thread-cli",
-    }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
+    const connect = yield* ThreadToolSessionConnector;
+    const override = connect();
+    if (override) return yield* run(makeThreadTools(yield* override, origin));
+    const client = yield* serverClient(origin, [AuthOrchestrationOperateScope]);
+    const session: McpToolSession = {
+      call: (name, args) =>
+        client.threadCli.tool({ headers: {}, payload: { name, args, describe: false } }).pipe(
+          Effect.map(({ result }) => ({ structuredContent: result })),
+          Effect.mapError(
+            (cause) =>
+              new AcpMcpBridgeError({
+                message: cause.message,
+                cause,
+                ...(isToolFailure(cause)
+                  ? { rpcError: { code: -32000, message: cause.message } }
+                  : {}),
+              }),
+          ),
+        ),
+    };
     return yield* run(makeThreadTools(session, origin));
   }).pipe(
     Effect.scoped,
+    Effect.provide(FetchHttpClient.layer),
     Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
     Effect.provide(
       EnvironmentAuth.layerRuntime.pipe(
@@ -1452,6 +1452,7 @@ export const threadCommand = Command.make("thread").pipe(
 const runThreadCli = Effect.fn("cli.runThreadCli")(function* <A, E>(
   flags: { readonly baseDir: Option.Option<string> },
   run: (client: ServerClient["threadCli"], threadId: ThreadId) => Effect.Effect<A, E>,
+  timeoutSeconds = 60,
 ) {
   const parent = (yield* HostProcess.Environment)[AGENT_THREAD_ENV]?.trim();
   if (!parent)
@@ -1471,7 +1472,7 @@ const runThreadCli = Effect.fn("cli.runThreadCli")(function* <A, E>(
     const result = yield* run(client.threadCli, threadId);
     yield* printJson(result);
   }).pipe(
-    Effect.timeout("60 seconds"),
+    Effect.timeout(timeoutSeconds * 1000),
     Effect.scoped,
     Effect.provideService(References.MinimumLogLevel, "Error"),
     Effect.provide(
@@ -1482,6 +1483,74 @@ const runThreadCli = Effect.fn("cli.runThreadCli")(function* <A, E>(
     ),
   );
 });
+
+const callTool = Effect.fn("cli.callTool")(function* (
+  flags: { readonly baseDir: Option.Option<string> },
+  name: string,
+  args: Record<string, unknown>,
+  describe = false,
+) {
+  return yield* runThreadCli(
+    flags,
+    (client, threadId) =>
+      client.tool({ headers: {}, payload: { threadId, name, args, describe } }).pipe(
+        Effect.map(({ result }) => result),
+        Effect.catchIf(Schema.is(OrchestratorMcpFailure), (error) =>
+          Effect.fail(new ThreadUsageError({ detail: error.message })),
+        ),
+      ),
+    900,
+  );
+}, reportThreadErrors);
+
+export const toolCommand = Command.make("tool", {
+  ...projectLocationFlags,
+  name: Argument.String("name").pipe(Argument.optional),
+  input: Argument.String("json").pipe(Argument.optional),
+}).pipe(
+  Command.withDescription(
+    "List actions, show the named action's schema, or run with JSON arguments. Use {} for no arguments or - for stdin.",
+  ),
+  Command.withHandler(
+    Effect.fn("cli.tool")(function* (flags) {
+      const name = Option.getOrElse(flags.name, () => "");
+      if (Option.isNone(flags.input)) return yield* callTool(flags, name, {}, true);
+      const input = yield* readMessageArgument(flags.input.value);
+      const args = yield* Effect.fromOption(decodeToolArgs(input)).pipe(
+        Effect.mapError(
+          (cause) => new ThreadUsageError({ detail: "Expected a JSON object.", cause }),
+        ),
+        reportThreadErrors,
+      );
+      return yield* callTool(flags, name, args);
+    }),
+  ),
+);
+
+export const secretCommand = Command.make("secret").pipe(
+  Command.withDescription("Collect private input in the current thread."),
+  Command.withSubcommands([
+    Command.make("request", {
+      ...projectLocationFlags,
+      label: Argument.String("label"),
+      reason: Flag.String("reason"),
+      url: Flag.String("url").pipe(Flag.optional),
+      delivery: Flag.Literals("delivery", ["file", "secretRef"]).pipe(Flag.withDefault("file")),
+    }).pipe(
+      Command.withDescription(
+        "Open a private card. Returns a protected file path or a one-use reference.",
+      ),
+      Command.withHandler((flags) =>
+        callTool(flags, "request_secret", {
+          label: flags.label,
+          reason: flags.reason,
+          ...(Option.isSome(flags.url) ? { url: flags.url.value } : {}),
+          delivery: flags.delivery,
+        }),
+      ),
+    ),
+  ]),
+);
 
 const decodeDelegation = Schema.decodeEffect(DelegationRequest);
 const delegate = Effect.fn("cli.delegate")(function* (

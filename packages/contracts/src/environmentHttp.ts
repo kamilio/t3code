@@ -847,6 +847,22 @@ export const DelegationRequest = Schema.Union([
 
 class EnvironmentThreadCliHttpApi extends HttpApiGroup.make("threadCli")
   .add(
+    HttpApiEndpoint.post("tool", "/api/orchestration/cli/tool", {
+      headers: OptionalBearerHeaders,
+      payload: Schema.Struct({
+        threadId: Schema.optional(ThreadId),
+        name: Schema.String,
+        args: Schema.Record(Schema.String, Schema.Unknown),
+        describe: Schema.Boolean,
+      }),
+      success: Schema.Struct({ result: Schema.Unknown }),
+      error: [
+        EnvironmentScopeRequiredError,
+        OrchestratorMcpFailure.pipe(HttpApiSchema.status(400)),
+      ],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
     HttpApiEndpoint.post(
       "watchPullRequest",
       "/api/orchestration/threads/:threadId/pull-request-watch",

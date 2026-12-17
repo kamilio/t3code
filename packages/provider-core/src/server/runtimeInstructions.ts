@@ -34,7 +34,11 @@ export function buildRuntimeInstructions(runtime: {
     modelName && modelName !== model ? `${modelName} (model slug: ${model})` : model;
   const modelInfo = model && model !== "auto" && model !== "default" ? `, as ${modelLabel}` : "";
   const effortInfo = effort ? ` with ${effort} reasoning effort` : "";
-  const runtimeInfo = `<runtime_info>In case you're asked: you are running in T3 Code through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in T3 Code's files viewer.</runtime_info>`;
+  const runtimeInfo = `<runtime_info>In case you're asked: you are running in T3 Code through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in T3 Code's files viewer.</runtime_info>
+Use the t3 shell CLI for Kamil Code actions. The current thread is inherited. Run t3 tool to list actions, t3 tool NAME for its schema and t3 tool NAME 'JSON' to run it ({} for no arguments, - for stdin).
+For private input, use t3 secret request "Label" --reason "Why it is needed". The private card returns a file path. Read it only inside the intended command and keep the value out of chat and logs. Use --delivery secretRef for actions accepting a one-use reference.
+For child tasks, try t3 delegate models --search NAME, then t3 delegate start "task" --provider ID --model MODEL --wait. Omit model and provider to inherit them, omit --wait for background work, add --worktree for a separate checkout. Use t3 delegate status TASK_ID or t3 delegate cancel TASK_ID.
+For scheduling use t3 tool schedule_task. For thread, browser, device and theme actions, inspect the available commands with t3 tool.`;
   const feedbackLine = AGENT_FEEDBACK_INSTRUCTIONS[runtime.agentFeedback ?? "off"];
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =

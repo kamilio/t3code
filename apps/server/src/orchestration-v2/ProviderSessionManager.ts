@@ -519,7 +519,11 @@ export const layerWithOptions = (
       const fileSystem = yield* FileSystem.FileSystem;
       const prepareTextCache = yield* DocumentText.makeAttachmentTextPreparer();
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
-      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const providerSessions = yield* McpProviderSessions.McpProviderSessions;
+      const mcpSessions = {
+        ...providerSessions,
+        read: providerSessions.readInternal ?? providerSessions.read,
+      };
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
