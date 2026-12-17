@@ -32,6 +32,9 @@ export interface McpSessionRegistryShape {
   readonly resolve: (
     rawToken: string,
   ) => Effect.Effect<McpInvocationContext.McpThreadInvocationScope | undefined>;
+  readonly activeThread: (
+    threadId: ThreadId,
+  ) => Effect.Effect<McpInvocationContext.McpThreadInvocationScope | undefined>;
   readonly touch: (threadId: ThreadId) => Effect.Effect<void>;
   readonly revokeProviderSession: (providerSessionId: string) => Effect.Effect<void>;
   readonly revokeThread: (threadId: ThreadId) => Effect.Effect<void>;
@@ -208,6 +211,16 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   return McpSessionRegistry.of({
     issue,
     resolve,
+    activeThread: Effect.fn("McpSessionRegistry.activeThread")(function* (threadId: ThreadId) {
+      const now = yield* currentAliveMark;
+      const { records } = yield* SynchronizedRef.get(state);
+      return Array.from(records.values()).findLast(
+        (record) =>
+          record.scope.thread.threadId === threadId &&
+          !record.expired &&
+          idleMs(record.lastAlive, now) <= livenessWindowMs,
+      )?.scope;
+    }),
     touch,
     revokeProviderSession: Effect.fn("McpSessionRegistry.revokeProviderSession")(
       function* (providerSessionId) {

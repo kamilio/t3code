@@ -11,6 +11,16 @@ import {
   SpeechSynthesisTimings,
   SpeechSynthesisTimingsRequest,
 } from "./readAloud.ts";
+import {
+  OrchestratorMcpCapabilitiesInput,
+  OrchestratorMcpCapabilitiesResult,
+  OrchestratorMcpDelegateTaskInput,
+  OrchestratorMcpDelegateTaskResult,
+  OrchestratorMcpTaskCancelInput,
+  OrchestratorMcpTaskCancelResult,
+  OrchestratorMcpTaskStatusInput,
+  OrchestratorMcpFailure,
+} from "./orchestratorMcp.ts";
 import { BrowserLinkTarget } from "./settings.ts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
@@ -826,6 +836,27 @@ const EnvironmentOrchestrationThreadHistoryErrors = [
   EnvironmentInternalError,
 ] as const;
 
+export const DelegationRequest = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("start"), input: OrchestratorMcpDelegateTaskInput }),
+  Schema.Struct({ action: Schema.Literal("status"), input: OrchestratorMcpTaskStatusInput }),
+  Schema.Struct({ action: Schema.Literal("cancel"), input: OrchestratorMcpTaskCancelInput }),
+  Schema.Struct({ action: Schema.Literal("models"), input: OrchestratorMcpCapabilitiesInput }),
+]);
+
+class EnvironmentDelegationHttpApi extends HttpApiGroup.make("delegation").add(
+  HttpApiEndpoint.post("delegate", "/api/orchestration/threads/:threadId/delegate", {
+    headers: OptionalBearerHeaders,
+    params: EnvironmentOrchestrationThreadSnapshotParams,
+    payload: DelegationRequest,
+    success: Schema.Union([
+      OrchestratorMcpDelegateTaskResult,
+      OrchestratorMcpTaskCancelResult,
+      OrchestratorMcpCapabilitiesResult,
+    ]),
+    error: [EnvironmentScopeRequiredError, OrchestratorMcpFailure.pipe(HttpApiSchema.status(400))],
+  }).middleware(EnvironmentAuthenticatedAuth),
+) {}
+
 class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
   .add(
     HttpApiEndpoint.get("shellSnapshot", "/api/orchestration/shell", {
@@ -1307,6 +1338,7 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentAuthHttpApi)
   .add(EnvironmentMcpOAuthHttpApi)
   .add(EnvironmentOrchestrationHttpApi)
+  .add(EnvironmentDelegationHttpApi)
   .add(EnvironmentPullRequestsHttpApi)
   .add(EnvironmentPreviewHttpApi)
   .add(EnvironmentProjectsHttpApi)

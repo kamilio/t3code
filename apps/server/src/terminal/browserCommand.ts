@@ -42,3 +42,28 @@ export const writeTerminalBrowserCommand = Effect.fn("terminal.writeBrowserComma
   yield* fs.chmod(scriptPath, 0o755);
   return scriptPath;
 });
+
+/** Each connection inherits the CLI from its own server, including SSH launches. */
+export const exposeServerCli = Effect.fn("terminal.exposeServerCli")(function* (
+  config: Pick<ServerConfig.ServerConfig["Service"], "baseDir" | "stateDir">,
+) {
+  const platform = yield* HostProcess.Platform;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const env = yield* HostProcess.Environment;
+  const invocation = yield* resolveSelfInvocation();
+  const bin = path.join(config.stateDir, "bin");
+  const windows = platform === "win32";
+  const delimiter = windows ? ";" : ":";
+  const script = path.join(bin, windows ? "t3.cmd" : "t3");
+  const args = [invocation.command, ...selfInvocationArgs(invocation, [])];
+  const contents = windows
+    ? `@echo off\r\nset "ELECTRON_RUN_AS_NODE=1"\r\nset "T3CODE_HOME=${config.baseDir}"\r\n${args.map((arg) => '"' + arg + '"').join(" ")} %*\r\n`
+    : `#!/bin/sh\nT3CODE_HOME=${quoteShell(config.baseDir)} ELECTRON_RUN_AS_NODE=1 exec ${args.map(quoteShell).join(" ")} "$@"\n`;
+  yield* fs.makeDirectory(bin, { recursive: true });
+  yield* fs.writeFileString(script, contents);
+  if (!windows) yield* fs.chmod(script, 0o755);
+  env.PATH = [bin, ...(env.PATH?.split(delimiter).filter((entry) => entry !== bin) ?? [])].join(
+    delimiter,
+  );
+});

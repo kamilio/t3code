@@ -894,6 +894,7 @@ const layerPausingMcpRegistry = (pause: {
       const delegate = yield* McpSessionRegistry.McpSessionRegistry;
       return McpSessionRegistry.McpSessionRegistry.of({
         ...delegate,
+        activeThread: () => Effect.undefined,
         resolve: (rawToken) =>
           Ref.getAndSet(pause.armed, false).pipe(
             Effect.flatMap((armed) =>

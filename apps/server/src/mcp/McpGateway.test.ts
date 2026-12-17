@@ -233,6 +233,7 @@ const registry = Layer.succeed(
   McpSessionRegistry.McpSessionRegistry,
   McpSessionRegistry.McpSessionRegistry.of({
     issue: () => Effect.die("unused"),
+    activeThread: () => Effect.undefined,
     resolve: (token) => Effect.succeed(sessions.get(token)),
     touch: () => Effect.void,
     revokeProviderSession: () => Effect.void,

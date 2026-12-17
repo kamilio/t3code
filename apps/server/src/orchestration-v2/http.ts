@@ -1,5 +1,8 @@
 import {
   AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+  OrchestratorMcpFailure,
+  managedCapabilityDenial,
   EnvironmentHttpApi,
   OrchestrationV2ThreadBoundedSnapshot,
   type OrchestrationProjectShell,
@@ -22,6 +25,11 @@ import {
   failEnvironmentNotFound,
   requireEnvironmentScope,
 } from "../auth/http.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import { assertLiveCaller, readCaller } from "../mcp/threadAccess.ts";
+import { McpInvocationContext, withRuntimeModeCeiling } from "../mcp/McpInvocationContext.ts";
+import { McpSessionRegistry } from "../mcp/McpSessionRegistry.ts";
+import { OrchestratorMcpService } from "../mcp/OrchestratorMcpService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
 import { matchesIfNoneMatch } from "../httpConditional.ts";
@@ -64,6 +72,56 @@ function isThreadNotFound(error: unknown): boolean {
     error.cause._tag === "ProjectionStoreThreadNotFoundError"
   );
 }
+
+export const layerDelegation = HttpApiBuilder.group(
+  EnvironmentHttpApi,
+  "delegation",
+  Effect.fnUntraced(function* (handlers) {
+    const service = yield* OrchestratorMcpService;
+    return handlers.handle(
+      "delegate",
+      Effect.fn("environment.orchestration.delegate")(function* ({ params, payload }) {
+        const session = yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+        if (session.subject !== "cli") {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Delegation requires a local CLI session.",
+          });
+        }
+        const parent = yield* (yield* McpSessionRegistry).activeThread(params.threadId);
+        if (!parent) {
+          return yield* new OrchestratorMcpFailure({
+            code: "parent_not_active",
+            message: "Run this command in an active T3 agent thread.",
+          });
+        }
+
+        const policy = (yield* ServerSettingsService).managedPolicy;
+        const scope = withRuntimeModeCeiling(
+          {
+            ...parent,
+            linkedEnvironments: managedCapabilityDenial(policy, "linkedEnvironments") === undefined,
+          },
+          policy?.limits?.maxRuntimeMode,
+        );
+        yield* readCaller().pipe(
+          Effect.flatMap(assertLiveCaller),
+          Effect.provideService(McpInvocationContext, scope),
+        );
+        switch (payload.action) {
+          case "start":
+            return yield* service.delegateTask(scope, payload.input);
+          case "models":
+            return yield* service.capabilities(scope, payload.input);
+          case "status":
+            return yield* service.taskStatus(scope, payload.input.taskId);
+          case "cancel":
+            return yield* service.cancelTask(scope, payload.input);
+        }
+      }),
+    );
+  }),
+);
 
 export const layer = HttpApiBuilder.group(
   EnvironmentHttpApi,

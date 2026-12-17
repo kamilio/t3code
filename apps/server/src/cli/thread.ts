@@ -1,7 +1,10 @@
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import {
+  AuthOrchestrationOperateScope,
+  DelegationRequest,
   ModelSelection,
+  NodeId,
   NonNegativeInt,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
@@ -41,10 +44,12 @@ import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
 import { expandHomePath } from "../os-jank.ts";
+import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { serverClient } from "./runningServer.ts";
 
 /**
  * Short enough that a run which stops to ask the user something is noticed
@@ -1440,5 +1445,126 @@ export const threadCommand = Command.make("thread").pipe(
     threadSendCommand,
     threadShowCommand,
     threadConfigureCommand,
+  ]),
+);
+
+const decodeDelegation = Schema.decodeEffect(DelegationRequest);
+const delegate = Effect.fn("cli.delegate")(function* (
+  flags: { readonly baseDir: Option.Option<string> },
+  payload: typeof DelegationRequest.Encoded,
+) {
+  const parent = (yield* HostProcess.Environment)[AGENT_THREAD_ENV]?.trim();
+  if (!parent)
+    return yield* new ThreadUsageError({ detail: "Run t3 delegate inside an active T3 thread." });
+  const threadId = yield* decodeThreadId(parent);
+  const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
+    quietLogs: true,
+    prepareDirectories: false,
+  });
+  const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+  if (Option.isNone(runtimeState)) {
+    return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
+  }
+  const origin = runtimeState.value.origin;
+  return yield* Effect.gen(function* () {
+    const client = yield* serverClient(origin, [AuthOrchestrationOperateScope]);
+    const result = yield* client.delegation
+      .delegate({
+        params: { threadId },
+        headers: {},
+        payload: yield* decodeDelegation(payload),
+      })
+      .pipe(
+        Effect.catchIf(Schema.is(OrchestratorMcpFailure), (error) =>
+          Effect.fail(new ThreadUsageError({ detail: error.message })),
+        ),
+      );
+    yield* printJson(result);
+  }).pipe(
+    Effect.timeout("60 seconds"),
+    Effect.scoped,
+    Effect.provideService(References.MinimumLogLevel, "Error"),
+    Effect.provide(
+      EnvironmentAuth.layerRuntime.pipe(
+        Layer.provide(ServerConfig.layer(config)),
+        Layer.provide(Layer.succeed(References.MinimumLogLevel, "Error")),
+      ),
+    ),
+  );
+});
+
+const delegateStart = Command.make("start", {
+  ...projectLocationFlags,
+  message: messageArgument,
+  provider: providerFlag,
+  model: Flag.String("model").pipe(
+    Flag.withDescription("Model ID from t3 delegate models."),
+    Flag.optional,
+  ),
+  option: modelOptionFlag,
+  worktree: Flag.Boolean("worktree").pipe(
+    Flag.withDescription("Give the child a separate Git worktree."),
+  ),
+  wait: Flag.Boolean("wait").pipe(
+    Flag.withDescription("Wait up to 45 seconds. A timeout leaves the task running."),
+  ),
+}).pipe(
+  Command.withDescription("Start a child task and print its JSON result."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const selection = yield* launchModelSelection(flags);
+      const task = yield* readMessageArgument(flags.message);
+      return yield* delegate(flags, {
+        action: "start",
+        input: {
+          task,
+          mode: flags.wait ? "wait" : "async",
+          ...(flags.worktree ? { isolation: "worktree" as const } : {}),
+          ...(selection && {
+            target: {
+              providerInstanceId: selection.instanceId,
+              model: selection.model,
+              ...(selection.options && { options: selection.options }),
+            },
+          }),
+        },
+      });
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const delegateModels = Command.make("models", {
+  ...projectLocationFlags,
+  search: Flag.String("search").pipe(Flag.optional),
+}).pipe(
+  Command.withDescription("List providers and models for the current thread."),
+  Command.withHandler((flags) =>
+    delegate(flags, {
+      action: "models",
+      input: Option.isSome(flags.search) ? { search: flags.search.value } : {},
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const taskCommand = (action: "status" | "cancel") =>
+  Command.make(action, {
+    ...projectLocationFlags,
+    taskId: Argument.String("task-id"),
+  }).pipe(
+    Command.withDescription(action === "status" ? "Read a child task." : "Cancel a child task."),
+    Command.withHandler((flags) =>
+      delegate(flags, { action, input: { taskId: NodeId.make(flags.taskId) } }).pipe(
+        reportThreadErrors,
+      ),
+    ),
+  );
+
+export const delegateCommand = Command.make("delegate").pipe(
+  Command.withDescription("Manage child tasks in the current T3 thread. Results are JSON."),
+  Command.withSubcommands([
+    delegateStart,
+    delegateModels,
+    taskCommand("status"),
+    taskCommand("cancel"),
   ]),
 );

@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { writeTerminalBrowserCommand } from "./browserCommand.ts";
+import { exposeServerCli, writeTerminalBrowserCommand } from "./browserCommand.ts";
 
 it.effect("writes a BROWSER script that reaches this server's own state", () =>
   Effect.gen(function* () {
@@ -45,5 +45,26 @@ it.effect("writes a BROWSER script that reaches this server's own state", () =>
     }
     expect(yield* write({ stateDir: "user data" })).toBeUndefined();
     expect(yield* write({ stateDir: "o'connor" })).toBeUndefined();
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("each server gives new shells its own CLI and home", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-" });
+    const stateDir = path.join(baseDir, "userdata");
+    const env = { PATH: "/usr/bin" };
+    yield* exposeServerCli({ baseDir, stateDir }).pipe(
+      Effect.provideService(HostProcess.Environment, env),
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.IsExecutable, true),
+      Effect.provideService(HostProcess.ExecutablePath, "/opt/T3 Code/t3"),
+    );
+    const bin = path.join(stateDir, "bin");
+    expect(env.PATH).toBe(`${bin}:/usr/bin`);
+    expect(yield* fs.readFileString(path.join(bin, "t3"))).toContain(
+      `T3CODE_HOME='${baseDir}' ELECTRON_RUN_AS_NODE=1 exec '/opt/T3 Code/t3' "$@"`,
+    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

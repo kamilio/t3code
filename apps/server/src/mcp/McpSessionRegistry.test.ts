@@ -52,11 +52,13 @@ it.effect("stores only a token hash, resolves the bearer token, and revokes by t
 
     const resolved = yield* registry.resolve(token);
     expect(resolved?.thread.threadId).toBe(threadId);
+    expect(yield* registry.activeThread(threadId)).toEqual(resolved);
     expect(resolved?.capabilities).toEqual(
       new Set(["preview", "orchestration", "worktree", "pull-requests", "issues"]),
     );
 
     yield* registry.revokeThread(threadId);
+    expect(yield* registry.activeThread(threadId)).toBeUndefined();
     expect(yield* registry.resolve(token)).toBeUndefined();
 
     timestamp += 2_000;
@@ -216,6 +218,7 @@ it.effect("only a trusted touch restores an expired token with its original scop
 
     timestamp += 101;
     expect(yield* registry.resolve(token)).toBeUndefined();
+    expect(yield* registry.activeThread(threadId)).toBeUndefined();
     const otherThreadId = ThreadId.make("thread-active");
     const other = yield* registry.issue({
       threadId: otherThreadId,
