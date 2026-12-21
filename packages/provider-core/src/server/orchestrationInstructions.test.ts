@@ -1,7 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3AcpPromptWithInstructions,
@@ -10,10 +9,7 @@ import {
 } from "./orchestrationInstructions.ts";
 
 describe("T3 device instructions", () => {
-  it.each([
-    ["device", "## T3 Code devices"],
-    ["browser", "## T3 Code browser"],
-  ] as const)(
+  it.each([["device", "## T3 Code devices"]] as const)(
     "reach OpenCode and Cursor only when the session holds %s access",
     (tool, heading) => {
       const prompt = (input: {
@@ -25,21 +21,15 @@ describe("T3 device instructions", () => {
           prompt: "Check the login screen.",
           hasT3Mcp: true,
           hasDeviceTools: tool === "device" && input.granted,
-          hasBrowserTools: tool === "browser" && input.granted,
+          hasBrowserTools: false,
           orchestrationDelivered: input.orchestrationDelivered,
           deviceInstructionsDelivered: tool === "device" && input.delivered,
-          browserInstructionsDelivered: tool === "browser" && input.delivered,
+          browserInstructionsDelivered: false,
         });
-      const block =
-        tool === "device"
-          ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
-          : T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim();
-      assert.include(
-        t3OrchestrationSystemPrompt(true, tool === "device", tool === "browser"),
-        block,
-      );
-      assert.notInclude(t3OrchestrationSystemPrompt(true, false, false), heading);
-      assert.isUndefined(t3OrchestrationSystemPrompt(false, true, true));
+      const block = T3_CODE_DEVICE_TOOL_INSTRUCTIONS;
+      assert.include(t3OrchestrationSystemPrompt(true, tool === "device"), block);
+      assert.notInclude(t3OrchestrationSystemPrompt(true, false), heading);
+      assert.isUndefined(t3OrchestrationSystemPrompt(false, true));
 
       assert.include(
         prompt({ granted: true, orchestrationDelivered: false, delivered: false }),
@@ -97,7 +87,7 @@ describe("T3 device instructions", () => {
         state: next,
         previousState: state,
       });
-      assert.equal(text.includes("## T3 Code browser"), hasBrowserTools);
+      assert.notInclude(text, "## T3 Code browser");
       assert.equal(
         t3AcpPromptWithInstructions({ prompt: "Again.", state: next, previousState: next }),
         "Again.",

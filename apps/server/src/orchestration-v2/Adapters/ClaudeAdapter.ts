@@ -256,7 +256,6 @@ import {
 } from "../../provider/claudeUsageLimits.ts";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import {
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   t3CodeOrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
@@ -2690,7 +2689,6 @@ Text you write before a tool call may reach the user only as a one-line summary.
 `;
 
 // Claude reads a CLAUDE.md that names a missing browser CLI as the user asking for it, and installs it.
-const CLAUDE_BROWSER_INSTRUCTIONS = `${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()} A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.`;
 
 // Native subagents start from their task, not this session's system prompt.
 const subagentInstructions =
@@ -2832,11 +2830,11 @@ export function makeClaudeQueryOptions(input: {
               : { ENABLE_TOOL_SEARCH: input.toolSearchOverride }),
           },
         } as ClaudeSdkSettings);
-  const browserInstructions =
+  const browserToolsAvailable =
     input.mcpServers !== undefined && input.browserToolsAvailable === true;
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
   const environment =
-    input.claudeInChrome === true && browserInstructions && input.environment !== undefined
+    input.claudeInChrome === true && browserToolsAvailable && input.environment !== undefined
       ? { ...input.environment, CLAUDE_CODE_ENABLE_CFC: "1" }
       : input.environment;
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
@@ -2907,29 +2905,21 @@ export function makeClaudeQueryOptions(input: {
               }) +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
-              (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(deviceInstructions || input.onStop !== undefined
       ? {
           hooks: {
-            ...(deviceInstructions || browserInstructions
+            ...(deviceInstructions
               ? {
                   SubagentStart: [
                     {
                       hooks: [
-                        subagentInstructions(
-                          [
-                            ...(browserInstructions ? [CLAUDE_BROWSER_INSTRUCTIONS] : []),
-                            ...(deviceInstructions
-                              ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH]
-                              : []),
-                          ].join("\n\n"),
-                        ),
+                        subagentInstructions(T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH),
                       ],
                     },
                   ],

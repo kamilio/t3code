@@ -4,7 +4,6 @@ import type {
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts";
-import { planUsageWindows } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -64,8 +63,6 @@ const retainedWorkspaceTime = new WeakMap<ServerProviderUsageLimits["windows"], 
 // A fallback credential can report its own limits after a workspace confirmed no budgets.
 export const workspaceUsage = new WeakMap<ServerProviderUsageLimits, ServerProviderUsageLimits>();
 
-export type UsageReport = ServerProvider & { readonly partial?: boolean };
-
 // A probe can confirm a streamed refill without changing any displayed field.
 export function usageProbeTime(provider: ServerProvider, field: "usage" | "workspace" = "usage") {
   const limits = provider.usageLimits;
@@ -76,22 +73,6 @@ export function usageProbeTime(provider: ServerProvider, field: "usage" | "works
   return field === "workspace"
     ? (retainedWorkspaceTime.get(probe.windows) ?? probe.checkedAt)
     : probe.checkedAt;
-}
-
-export function usageReports(provider: ServerProvider): UsageReport[] {
-  const limits = provider.usageLimits;
-  if (!limits) return [provider];
-  const probe = probes.get(limits.windows);
-  if (probe === undefined) return [provider];
-  const reports: UsageReport[] = probe ? [{ ...provider, usageLimits: probe }] : [];
-  for (const [checkedAt, windows] of Map.groupBy(
-    planUsageWindows(provider.driver, limits.windows),
-    (w) => updateTimes.get(w),
-  )) {
-    if (checkedAt && (!probe || checkedAt > probe.checkedAt))
-      reports.push({ ...provider, partial: true, usageLimits: { checkedAt, windows } });
-  }
-  return reports;
 }
 
 export function applyUsageLimitsUpdate(input: {

@@ -15,7 +15,6 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -399,13 +398,7 @@ describe("limitRecoveryCommand arming", () => {
             const sibling = { ...delegation, commandId: CommandId.make("waiting-sibling") };
             yield* orchestrator.dispatch(sibling);
             const siblings = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
-            const parked = yield* Deferred.make<void>();
-            const start = yield* worker
-              .runOnce({
-                launchSlot: { capacity: 1, release: Deferred.succeed(parked, undefined) },
-              })
-              .pipe(Effect.forkScoped);
-            yield* Deferred.await(parked);
+            yield* worker.drain();
             yield* TestClock.adjust("59 seconds");
             yield* orchestrator.dispatch(sibling);
             assert.deepEqual(
@@ -414,14 +407,9 @@ describe("limitRecoveryCommand arming", () => {
               ),
               siblings.map((item) => item.id),
             );
-            assert.lengthOf(turns, 2);
-            yield* service.cancelTask(scope, {
-              taskId: siblings.find((item) => item.id !== task.id)!.id,
-              clientRequestId: "cancel-waiting",
-            });
-            yield* Fiber.join(start);
+            assert.lengthOf(turns, 3);
             yield* TestClock.adjust("1 second");
-            assert.lengthOf(turns, 2);
+            assert.lengthOf(turns, 3);
           }
           assert.equal(cancelled, cancelStatus);
           if (cancel !== "never") yield* TestClock.adjust("1 minute");

@@ -608,7 +608,7 @@ describe("CursorAdapter", () => {
         ] as const;
       });
       const told = (orch: boolean, dev: boolean, runtime: boolean) =>
-        [orch, dev, dev, runtime] as const;
+        [orch, dev, false, runtime] as const;
 
       yield* setDeviceAccess(true);
       assert.deepEqual(yield* send(), told(false, true, true));
